@@ -304,25 +304,20 @@ class MAPPOBRAgent(MultiUAVAgent):
         return association
     
     def select_action(self, state: Dict) -> np.ndarray:
-        """使用MAPPO策略选择无人机动作（与MAPPOGreedyAgent相同）"""
+        """使用MAPPO策略选择无人机动作（与MAPPOGreedyAgent相同，保证每步长度一致）"""
         uav_positions = state['uav_positions']
         user_positions = state['user_positions']
         user_association = state['user_association']
         
         actions = np.zeros((self.env.num_uavs, 3))
-        log_probs = []
-        values = []
+        log_probs_list = []
+        values_list = []
         
         for uav_idx in range(self.env.num_uavs):
-            # 获取关联到该无人机的用户
             associated_users = np.where(user_association == uav_idx)[0]
-            
             if len(associated_users) > 0:
-                # 计算关联用户的中心位置
                 center_x = np.mean(user_positions[associated_users, 0])
                 center_y = np.mean(user_positions[associated_users, 1])
-                
-                # 构建状态特征：[uav_x, uav_y, uav_z, center_x, center_y, num_users]
                 features = np.array([
                     uav_positions[uav_idx, 0],
                     uav_positions[uav_idx, 1],
@@ -331,30 +326,22 @@ class MAPPOBRAgent(MultiUAVAgent):
                     center_y,
                     len(associated_users)
                 ])
-                
-                # 转换为张量
                 state_tensor = torch.FloatTensor(features)
-                
-                # 获取动作分布和值函数
                 mu, sigma = self.actor_net(state_tensor)
                 value = self.critic_net(state_tensor)
-                
-                # 从动作分布中采样
                 action_dist = torch.distributions.Normal(mu, sigma)
                 action = action_dist.sample()
                 log_prob = action_dist.log_prob(action).sum()
-                
-                # 保存动作、对数概率和值函数
-                actions[uav_idx, :2] = action.detach().numpy()[:2]  # 只使用x和y方向的动作
-                log_probs.append(log_prob.detach())
-                values.append(value.detach())
-            
-        # 保存到缓冲区
+                actions[uav_idx, :2] = action.detach().numpy()[:2]
+                log_probs_list.append(log_prob.reshape(1))
+                values_list.append(value.reshape(1))
+            else:
+                log_probs_list.append(torch.zeros(1))
+                values_list.append(torch.zeros(1))
         self.buffer['states'].append(state)
         self.buffer['actions'].append(actions)
-        self.buffer['log_probs'].append(log_probs)
-        self.buffer['values'].append(values)
-        
+        self.buffer['log_probs'].append(torch.cat(log_probs_list))
+        self.buffer['values'].append(torch.cat(values_list))
         return actions
     
     def train(self, next_state, reward, done):
@@ -369,77 +356,39 @@ class MAPPOBRAgent(MultiUAVAgent):
             self._clear_buffer()
     
     def _update_policy(self):
-        """更新MAPPO策略"""
-        # 如果缓冲区为空，不进行更新
+        """更新MAPPO策略（与MAPPOGreedyAgent一致，保证长度对齐）"""
         if len(self.buffer['states']) == 0:
             return
-        
-        # 计算折扣回报和优势函数
-        gamma = 0.99  # 折扣因子
-        lambda_ = 0.95  # GAE参数
-        
-        # 获取所有值函数估计
-        values = []
-        for vals in self.buffer['values']:
-            for val in vals:
-                values.append(val)
-        values = torch.stack(values) if values else torch.tensor([])
-        
-        # 获取所有奖励
-        rewards = torch.FloatTensor(self.buffer['rewards'])
-        
-        # 计算折扣回报
+        gamma = 0.99
+        lambda_ = 0.95
+        values = torch.stack([v.mean() for v in self.buffer['values']])
+        log_probs = torch.stack([lp.mean() for lp in self.buffer['log_probs']])
+        rewards = torch.FloatTensor(self.buffer['rewards'][:len(values)])
         returns = []
         R = 0
         for r in reversed(rewards):
             R = r + gamma * R
             returns.insert(0, R)
         returns = torch.FloatTensor(returns)
-        
-        # 标准化回报
         if len(returns) > 1:
             returns = (returns - returns.mean()) / (returns.std() + 1e-8)
-        
-        # 计算优势函数
         advantages = returns - values.detach()
         if len(advantages) > 1:
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
-        
-        # 获取所有动作和对数概率
-        log_probs = []
-        for lps in self.buffer['log_probs']:
-            for lp in lps:
-                log_probs.append(lp)
-        log_probs = torch.stack(log_probs) if log_probs else torch.tensor([])
-        
-        # 确保维度匹配
         min_length = min(len(log_probs), len(advantages))
         log_probs = log_probs[:min_length]
         advantages = advantages[:min_length]
         values = values[:min_length]
         returns = returns[:min_length]
-        
-        # 策略梯度更新
         if len(log_probs) > 0 and len(advantages) > 0:
-            # 策略损失
             policy_loss = -(log_probs * advantages).mean()
-            
-            # 值函数损失
             value_loss = F.mse_loss(values, returns)
-            
-            # 梯度清零
             self.actor_optimizer.zero_grad()
             self.critic_optimizer.zero_grad()
-            
-            # 反向传播
             policy_loss.backward()
             value_loss.backward()
-            
-            # 梯度裁剪
             torch.nn.utils.clip_grad_norm_(self.actor_net.parameters(), 0.5)
             torch.nn.utils.clip_grad_norm_(self.critic_net.parameters(), 0.5)
-            
-            # 更新参数
             self.actor_optimizer.step()
             self.critic_optimizer.step()
     
@@ -532,6 +481,7 @@ class MAPPOCoalitionAgent(MultiUAVAgent):
                             temp_coalitions_i[user_i_idx] = user_j
                             temp_coalitions_j[user_j_idx] = user_i
                             
+                            # 计算交换后的吞吐量
                             new_throughput_i = self._calculate_coalition_throughput(i, temp_coalitions_i)
                             new_throughput_j = self._calculate_coalition_throughput(j, temp_coalitions_j)
                             new_total = new_throughput_i + new_throughput_j
@@ -540,9 +490,8 @@ class MAPPOCoalitionAgent(MultiUAVAgent):
                             if new_total > current_total:
                                 association = temp_association.copy()
                                 # 更新实际联盟
-                                temp_i = coalitions[i][user_i_idx]
-                                coalitions[i][user_i_idx] = coalitions[j][user_j_idx]
-                                coalitions[j][user_j_idx] = temp_i
+                                coalitions[i][user_i_idx] = user_j
+                                coalitions[j][user_j_idx] = user_i
                                 self.env.update_user_association(association)
                                 improved = True
             
@@ -563,25 +512,20 @@ class MAPPOCoalitionAgent(MultiUAVAgent):
         return total_throughput
     
     def select_action(self, state: Dict) -> np.ndarray:
-        """使用MAPPO策略选择无人机动作（与其他代理相同）"""
+        """使用MAPPO策略选择无人机动作（与MAPPOGreedyAgent相同，保证每步长度一致）"""
         uav_positions = state['uav_positions']
         user_positions = state['user_positions']
         user_association = state['user_association']
         
         actions = np.zeros((self.env.num_uavs, 3))
-        log_probs = []
-        values = []
+        log_probs_list = []
+        values_list = []
         
         for uav_idx in range(self.env.num_uavs):
-            # 获取关联到该无人机的用户
             associated_users = np.where(user_association == uav_idx)[0]
-            
             if len(associated_users) > 0:
-                # 计算关联用户的中心位置
                 center_x = np.mean(user_positions[associated_users, 0])
                 center_y = np.mean(user_positions[associated_users, 1])
-                
-                # 构建状态特征：[uav_x, uav_y, uav_z, center_x, center_y, num_users]
                 features = np.array([
                     uav_positions[uav_idx, 0],
                     uav_positions[uav_idx, 1],
@@ -590,30 +534,22 @@ class MAPPOCoalitionAgent(MultiUAVAgent):
                     center_y,
                     len(associated_users)
                 ])
-                
-                # 转换为张量
                 state_tensor = torch.FloatTensor(features)
-                
-                # 获取动作分布和值函数
                 mu, sigma = self.actor_net(state_tensor)
                 value = self.critic_net(state_tensor)
-                
-                # 从动作分布中采样
                 action_dist = torch.distributions.Normal(mu, sigma)
                 action = action_dist.sample()
                 log_prob = action_dist.log_prob(action).sum()
-                
-                # 保存动作、对数概率和值函数
-                actions[uav_idx, :2] = action.detach().numpy()[:2]  # 只使用x和y方向的动作
-                log_probs.append(log_prob.detach())
-                values.append(value.detach())
-            
-        # 保存到缓冲区
+                actions[uav_idx, :2] = action.detach().numpy()[:2]
+                log_probs_list.append(log_prob.reshape(1))
+                values_list.append(value.reshape(1))
+            else:
+                log_probs_list.append(torch.zeros(1))
+                values_list.append(torch.zeros(1))
         self.buffer['states'].append(state)
         self.buffer['actions'].append(actions)
-        self.buffer['log_probs'].append(log_probs)
-        self.buffer['values'].append(values)
-        
+        self.buffer['log_probs'].append(torch.cat(log_probs_list))
+        self.buffer['values'].append(torch.cat(values_list))
         return actions
     
     def train(self, next_state, reward, done):
@@ -628,77 +564,39 @@ class MAPPOCoalitionAgent(MultiUAVAgent):
             self._clear_buffer()
     
     def _update_policy(self):
-        """更新MAPPO策略"""
-        # 如果缓冲区为空，不进行更新
+        """更新MAPPO策略（与MAPPOGreedyAgent一致，保证长度对齐）"""
         if len(self.buffer['states']) == 0:
             return
-        
-        # 计算折扣回报和优势函数
-        gamma = 0.99  # 折扣因子
-        lambda_ = 0.95  # GAE参数
-        
-        # 获取所有值函数估计
-        values = []
-        for vals in self.buffer['values']:
-            for val in vals:
-                values.append(val)
-        values = torch.stack(values) if values else torch.tensor([])
-        
-        # 获取所有奖励
-        rewards = torch.FloatTensor(self.buffer['rewards'])
-        
-        # 计算折扣回报
+        gamma = 0.99
+        lambda_ = 0.95
+        values = torch.stack([v.mean() for v in self.buffer['values']])
+        log_probs = torch.stack([lp.mean() for lp in self.buffer['log_probs']])
+        rewards = torch.FloatTensor(self.buffer['rewards'][:len(values)])
         returns = []
         R = 0
         for r in reversed(rewards):
             R = r + gamma * R
             returns.insert(0, R)
         returns = torch.FloatTensor(returns)
-        
-        # 标准化回报
         if len(returns) > 1:
             returns = (returns - returns.mean()) / (returns.std() + 1e-8)
-        
-        # 计算优势函数
         advantages = returns - values.detach()
         if len(advantages) > 1:
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
-        
-        # 获取所有动作和对数概率
-        log_probs = []
-        for lps in self.buffer['log_probs']:
-            for lp in lps:
-                log_probs.append(lp)
-        log_probs = torch.stack(log_probs) if log_probs else torch.tensor([])
-        
-        # 确保维度匹配
         min_length = min(len(log_probs), len(advantages))
         log_probs = log_probs[:min_length]
         advantages = advantages[:min_length]
         values = values[:min_length]
         returns = returns[:min_length]
-        
-        # 策略梯度更新
         if len(log_probs) > 0 and len(advantages) > 0:
-            # 策略损失
             policy_loss = -(log_probs * advantages).mean()
-            
-            # 值函数损失
             value_loss = F.mse_loss(values, returns)
-            
-            # 梯度清零
             self.actor_optimizer.zero_grad()
             self.critic_optimizer.zero_grad()
-            
-            # 反向传播
             policy_loss.backward()
             value_loss.backward()
-            
-            # 梯度裁剪
             torch.nn.utils.clip_grad_norm_(self.actor_net.parameters(), 0.5)
             torch.nn.utils.clip_grad_norm_(self.critic_net.parameters(), 0.5)
-            
-            # 更新参数
             self.actor_optimizer.step()
             self.critic_optimizer.step()
     

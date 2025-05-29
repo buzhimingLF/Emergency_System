@@ -9,13 +9,11 @@ from algorithms import MAPPOGreedyAgent, MAPPOBRAgent, MAPPOCoalitionAgent
 def run_simulation(num_uavs: int, num_users: int, num_episodes: int = 1000, seed: int = 42):
     """
     运行仿真
-    
     Args:
         num_uavs: 无人机数量
         num_users: 用户数量
         num_episodes: 仿真回合数
         seed: 随机种子
-    
     Returns:
         results: 仿真结果字典
     """
@@ -39,48 +37,37 @@ def run_simulation(num_uavs: int, num_users: int, num_episodes: int = 1000, seed
     # 运行仿真
     for agent in agents:
         print(f"运行算法: {agent.name}")
-        
         # 重置环境
         state = env.reset()
-        
         # 运行多个回合
         for episode in tqdm(range(num_episodes)):
             # 更新用户关联
             association = agent.update_user_association(state)
             env.update_user_association(association)
-            
             # 选择动作
             actions = agent.select_action(state)
-            
             # 执行环境步进
             next_state, reward, done, info = env.step(actions)
-            
             # 训练代理
             agent.train(next_state, reward, done)
-            
             # 记录结果
             results[agent.name]['throughput'].append(info['throughput'])
             results[agent.name]['energy_consumption'].append(info['energy_consumption'])
             results[agent.name]['energy_efficiency'].append(info['energy_efficiency'])
-            
             # 更新状态
             state = next_state
-            
             # 每100回合可视化一次
             if episode % 100 == 0 and episode > 0:
                 os.makedirs('results', exist_ok=True)
                 env.visualize(f'results/{agent.name}_episode_{episode}.png')
-                
             # 设置回合结束标志（最后一回合）
             if episode == num_episodes - 1:
                 done = True
                 agent.train(next_state, reward, done)
-    
     # 计算平均结果
     for agent_name in results:
         for metric in results[agent_name]:
             results[agent_name][metric] = np.mean(results[agent_name][metric])
-    
     return results
 
 def plot_results(all_results):
