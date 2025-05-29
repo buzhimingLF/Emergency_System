@@ -124,8 +124,8 @@ class MAPPOGreedyAgent(MultiUAVAgent):
                 
                 # 保存动作、对数概率和值函数
                 actions[uav_idx, :2] = action.detach().numpy()[:2]  # 只使用x和y方向的动作
-                log_probs_list.append(log_prob.detach().reshape(1))  # 确保是1维张量
-                values_list.append(value.detach().reshape(1))  # 确保是1维张量
+                log_probs_list.append(log_prob.reshape(1))  # 不 detach
+                values_list.append(value.reshape(1))  # 不 detach
             else:
                 # 对于没有关联用户的无人机，添加零值
                 log_probs_list.append(torch.zeros(1))  # 使用1维零张量
@@ -164,8 +164,8 @@ class MAPPOGreedyAgent(MultiUAVAgent):
         values = torch.stack([v.mean() for v in self.buffer['values']])  # 对每个时间步取平均
         log_probs = torch.stack([lp.mean() for lp in self.buffer['log_probs']])  # 对每个时间步取平均
         
-        # 获取所有奖励
-        rewards = torch.FloatTensor(self.buffer['rewards'])
+        # 获取所有奖励并确保长度一致
+        rewards = torch.FloatTensor(self.buffer['rewards'][:len(values)])  # 截断到与values相同长度
         
         # 计算折扣回报
         returns = []
