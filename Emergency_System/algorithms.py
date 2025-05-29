@@ -88,8 +88,8 @@ class MAPPOGreedyAgent(MultiUAVAgent):
         user_association = state['user_association']
         
         actions = np.zeros((self.env.num_uavs, 3))
-        log_probs = []
-        values = []
+        log_probs_list = []
+        values_list = []
         
         for uav_idx in range(self.env.num_uavs):
             # 获取关联到该无人机的用户
@@ -124,14 +124,18 @@ class MAPPOGreedyAgent(MultiUAVAgent):
                 
                 # 保存动作、对数概率和值函数
                 actions[uav_idx, :2] = action.detach().numpy()[:2]  # 只使用x和y方向的动作
-                log_probs.append(log_prob.detach())
-                values.append(value.detach())
-            
+                log_probs_list.append(log_prob.detach().reshape(1))  # 确保是1维张量
+                values_list.append(value.detach().reshape(1))  # 确保是1维张量
+            else:
+                # 对于没有关联用户的无人机，添加零值
+                log_probs_list.append(torch.zeros(1))  # 使用1维零张量
+                values_list.append(torch.zeros(1))  # 使用1维零张量
+        
         # 保存到缓冲区
         self.buffer['states'].append(state)
         self.buffer['actions'].append(actions)
-        self.buffer['log_probs'].append(log_probs)
-        self.buffer['values'].append(values)
+        self.buffer['log_probs'].append(torch.cat(log_probs_list))  # 使用cat而不是stack
+        self.buffer['values'].append(torch.cat(values_list))  # 使用cat而不是stack
         
         return actions
     
@@ -156,12 +160,9 @@ class MAPPOGreedyAgent(MultiUAVAgent):
         gamma = 0.99  # 折扣因子
         lambda_ = 0.95  # GAE参数
         
-        # 获取所有值函数估计
-        values = []
-        for vals in self.buffer['values']:
-            for val in vals:
-                values.append(val)
-        values = torch.stack(values) if values else torch.tensor([])
+        # 获取所有值函数估计和对数概率
+        values = torch.stack([v.mean() for v in self.buffer['values']])  # 对每个时间步取平均
+        log_probs = torch.stack([lp.mean() for lp in self.buffer['log_probs']])  # 对每个时间步取平均
         
         # 获取所有奖励
         rewards = torch.FloatTensor(self.buffer['rewards'])
@@ -182,13 +183,6 @@ class MAPPOGreedyAgent(MultiUAVAgent):
         advantages = returns - values.detach()
         if len(advantages) > 1:
             advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
-        
-        # 获取所有动作和对数概率
-        log_probs = []
-        for lps in self.buffer['log_probs']:
-            for lp in lps:
-                log_probs.append(lp)
-        log_probs = torch.stack(log_probs) if log_probs else torch.tensor([])
         
         # 确保维度匹配
         min_length = min(len(log_probs), len(advantages))
