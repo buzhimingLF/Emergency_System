@@ -190,6 +190,13 @@ class MAPPOGreedyAgent(MultiUAVAgent):
                 log_probs.append(lp)
         log_probs = torch.stack(log_probs) if log_probs else torch.tensor([])
         
+        # 确保维度匹配
+        min_length = min(len(log_probs), len(advantages))
+        log_probs = log_probs[:min_length]
+        advantages = advantages[:min_length]
+        values = values[:min_length]
+        returns = returns[:min_length]
+        
         # 策略梯度更新
         if len(log_probs) > 0 and len(advantages) > 0:
             # 策略损失
@@ -410,6 +417,13 @@ class MAPPOBRAgent(MultiUAVAgent):
             for lp in lps:
                 log_probs.append(lp)
         log_probs = torch.stack(log_probs) if log_probs else torch.tensor([])
+        
+        # 确保维度匹配
+        min_length = min(len(log_probs), len(advantages))
+        log_probs = log_probs[:min_length]
+        advantages = advantages[:min_length]
+        values = values[:min_length]
+        returns = returns[:min_length]
         
         # 策略梯度更新
         if len(log_probs) > 0 and len(advantages) > 0:
@@ -662,6 +676,13 @@ class MAPPOCoalitionAgent(MultiUAVAgent):
             for lp in lps:
                 log_probs.append(lp)
         log_probs = torch.stack(log_probs) if log_probs else torch.tensor([])
+        
+        # 确保维度匹配
+        min_length = min(len(log_probs), len(advantages))
+        log_probs = log_probs[:min_length]
+        advantages = advantages[:min_length]
+        values = values[:min_length]
+        returns = returns[:min_length]
         
         # 策略梯度更新
         if len(log_probs) > 0 and len(advantages) > 0:
