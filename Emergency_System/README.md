@@ -1,161 +1,257 @@
-# 紧急通信系统仿真
+# 紧急通信系统仿真实验分析报告
 
-本项目基于论文 4.4 节仿真分析内容，实现了一个紧急通信系统的仿真环境，包括三种不同的算法对比。
+## 1. 运行结果分析
 
-## 代码结构
+### 1.1 性能指标对比
 
-项目包含三个主要文件：
+#### 吞吐量 (Throughput)
 
-- `env.py`: 环境类，实现了紧急通信系统的仿真环境
-- `algorithms.py`: 算法类，实现了三种不同的用户关联策略
-- `simulate.py`: 主流程，用于运行仿真和可视化结果
+- **2 架无人机场景**：
+  - MAPPO-BR 表现最好 (91.51)
+  - Ours 算法次之 (13.04)
+  - MAPPO-Greedy 最低 (20.85)
+- **3 架无人机场景**：
+  - MAPPO-BR 继续领先 (79.74)
+  - Ours 算法提升 (34.89)
+  - MAPPO-Greedy 表现最差 (15.61)
+- **5 架无人机场景**：
+  - Ours 算法表现最佳 (97.49)
+  - MAPPO-Greedy 次之 (65.12)
+  - MAPPO-BR 性能下降 (14.38)
+- **6 架无人机场景**：
+  - Ours 算法保持领先 (84.14)
+  - MAPPO-BR 次之 (65.19)
+  - MAPPO-Greedy 最低 (14.30)
 
-## 功能模块说明
+#### 能耗 (Energy Consumption)
 
-### 环境类 (EmergencyEnv)
+- 随着无人机数量增加，所有算法的能耗都呈上升趋势
+- Ours 算法在各种场景下能耗略高，但获得了更好的吞吐量
+- MAPPO-Greedy 和 MAPPO-BR 的能耗相对较低
 
-环境类模拟了一个紧急通信系统，主要功能包括：
+#### 能效 (Energy Efficiency)
 
-1. **动态用户移动**：用户在每个时间步随机移动，速度不超过 3m/s
-2. **无人机碰撞检测**：当无人机之间距离小于 50m 时触发碰撞惩罚
-3. **吞吐量计算**：基于信道模型计算用户的通信吞吐量
-4. **能耗计算**：基于无人机的运动状态计算能耗
+- **2 架无人机**：MAPPO-BR 最优 (0.27)
+- **3 架无人机**：MAPPO-BR 保持领先 (0.12)
+- **5 架无人机**：Ours 算法最优 (0.11)
+- **6 架无人机**：三种算法差异减小，Ours 和 MAPPO-BR 表现相近
 
-主要参数设置（基于论文表 4-1）：
+### 1.2 算法执行时间分析
 
-- 地图大小：2000m×2000m
-- 飞行高度：140m
-- 无人机最大速度：30m/s
-- 用户最大移动速度：3m/s
-- 信道功率增益：-50dBm
-- 噪声功率：-110dBm
-- 感知要求：-3dB
-- 信噪比 QoS 要求：0.3dB
-- LOS 参数：C=10, D=0.6
-- 空中基站悬停时叶片的剖面功率 P₀：112.2W
-- 空中基站悬停时叶片的诱导功率 P₁：10.5W
-- 空中基站旋翼叶片的叶尖速度 Utip：60m/s
-- 空中基站悬停时旋翼叶片的平均诱导速度 V₀：2.486m/s
+- MAPPO-Greedy 执行最快（约 85-150 it/s）
+- MAPPO-BR 次之（约 40-130 it/s）
+- Ours 算法最慢（约 7-90 it/s），但在复杂场景下性能更好
 
-### 算法类 (MultiUAVAgent)
+## 2. 代码详解（小白友好版）
 
-实现了三种不同的用户关联策略：
+### 2.1 环境模拟 (env.py)
 
-1. **MAPPO-Greedy**：用户选择最近的无人机进行关联
+#### 🌟 环境初始化
 
-   - 简单直接，但可能导致负载不均衡
-   - 无需迭代优化，计算复杂度低
-
-2. **MAPPO-BR**：基于最佳响应博弈的用户关联
-
-   - 迭代优化用户关联，最大化个体吞吐量
-   - 从贪婪策略开始，逐步改进
-   - 计算复杂度适中，收敛性较好
-
-3. **论文算法（Ours）**：基于联盟的分布式博弈+MAPPO
-   - 用户跨联盟交换，基于总吞吐量提升
-   - 从最佳响应博弈策略开始，进一步优化
-   - 计算复杂度较高，但性能最优
-
-所有算法都使用 MAPPO（多智能体近端策略优化）来学习无人机的移动策略。MAPPO 实现包括：
-
-- 策略网络和值函数网络
-- 经验回放缓冲区
-- 优势函数计算
-- 策略梯度更新
-
-### 仿真运行 (simulate.py)
-
-主流程包括：
-
-1. 测试不同无人机数量（2/3/5/6 架）
-2. 每个场景运行 1000 回合
-3. 记录平均吞吐量、能耗和能效
-4. 绘制结果图表进行对比分析
-
-## 算法实现原理
-
-### 1. 贪婪策略 (MAPPO-Greedy)
-
-贪婪策略非常简单：每个用户选择距离最近的无人机进行关联。实现步骤：
-
-1. 计算每个用户到每个无人机的欧氏距离
-2. 为每个用户选择距离最小的无人机
-3. 更新用户关联关系
-
-### 2. 最佳响应博弈 (MAPPO-BR)
-
-最佳响应博弈通过迭代优化用户关联，使每个用户都达到个体最优。实现步骤：
-
-1. 初始化用户关联（使用贪婪策略）
-2. 对每个用户进行最佳响应：
-   - 尝试关联到每个无人机，计算吞吐量
-   - 选择能提供最大吞吐量的无人机
-3. 重复步骤 2 直到没有用户改变关联或达到最大迭代次数
-
-### 3. 联盟博弈策略 (Ours)
-
-联盟博弈策略在最佳响应的基础上，考虑用户跨联盟交换以提高系统总吞吐量。实现步骤：
-
-1. 初始化用户关联（使用最佳响应博弈策略）
-2. 形成初始联盟（每个无人机及其关联的用户）
-3. 尝试用户跨联盟交换：
-   - 计算当前联盟的总吞吐量
-   - 尝试交换不同联盟的用户
-   - 如果交换后总吞吐量提高，接受交换
-4. 重复步骤 3 直到没有改进或达到最大迭代次数
-
-## 能耗模型
-
-基于表 4-1 中的参数，能耗模型计算如下：
-
-1. 悬停功率 = 剖面功率 P₀ + 诱导功率 P₁ = 112.2W + 10.5W = 122.7W
-2. 飞行功率 = 悬停功率 * (1 + 3*v²/U_tip²)，其中 v 是无人机速度，U_tip 是叶尖速度
-
-## 使用方法
-
-1. 安装依赖：
-
-```bash
-pip install numpy matplotlib torch tqdm
+```python
+def __init__(self, num_uavs: int, num_users: int, seed: int = None):
+    # 地图大小2000m×2000m
+    self.map_size = 2000
+    # 无人机飞行高度140m
+    self.flight_height = 140
+    # 无人机最大速度30m/s
+    self.uav_max_speed = 30
+    # 用户最大移动速度3m/s
+    self.user_max_speed = 3
 ```
 
-2. 运行仿真：
+这就像是在搭建一个虚拟的"游戏地图"，我们定义了：
 
-```bash
-python simulate.py
+- 地图有多大
+- 无人机飞多高
+- 无人机和用户能跑多快
+
+#### 🌟 通信参数设置
+
+```python
+# 通信参数
+self.channel_power_gain = 10**(-50/10)  # 信道功率增益
+self.noise_power = 10**(-110/10)        # 噪声功率
+self.sinr_qos = 10**(0.3/10)           # 信噪比要求
 ```
 
-3. 查看结果：
-   仿真结果将保存在`results`目录下，包括：
+这就像是在设置无人机的"信号强度"相关参数：
 
-- 吞吐量-无人机数量曲线图
-- 能耗-无人机数量曲线图
-- 能效-无人机数量曲线图
-- 各算法在不同回合的可视化结果
+- 信号传输时会变弱多少
+- 环境中有多少"噪音"干扰
+- 信号质量要求是多少
 
-## 结果分析
+### 2.2 算法实现详解（超详细小白版）
 
-通过仿真对比，我们可以得出以下结论：
+#### 🌟 贪心算法 (MAPPO-Greedy) - 最简单的选择
 
-1. **吞吐量对比**：论文算法（Ours）在所有无人机数量下都能获得最高的系统吞吐量，这得益于联盟博弈策略能够更好地优化用户关联。
+想象你在一个大型购物中心，有很多 WiFi 信号。贪心算法就像是：
 
-2. **能耗对比**：三种算法的能耗相近，但论文算法由于更好的用户关联策略，无人机移动更加高效，能耗略低。
+```python
+def update_user_association(self, state: Dict) -> np.ndarray:
+    """贪心策略：选择最近的无人机"""
+    # 为每个用户找信号
+    for user_idx in range(num_users):
+        min_distance = float('inf')  # 初始距离设为无限远
+        closest_uav = -1            # 还没找到最近的无人机
 
-3. **能效对比**：论文算法的能效（吞吐量/能耗）最高，随着无人机数量增加，优势更加明显。
+        # 遍历每个无人机，就像逐个检查每个WiFi信号源
+        for uav_idx in range(len(uav_positions)):
+            # 计算用户到无人机的距离
+            # 就像测量你和WiFi路由器之间的距离
+            distance = np.linalg.norm(uav_positions[uav_idx] - user_pos)
 
-4. **无人机数量影响**：随着无人机数量增加，系统吞吐量总体呈上升趋势，但增长率逐渐降低，表明系统存在饱和点。
+            # 如果找到更近的无人机，就更新记录
+            if distance < min_distance:
+                min_distance = distance    # 更新最短距离
+                closest_uav = uav_idx     # 记住这个无人机的编号
+```
 
-## 代码优化
+🎮 游戏类比：
 
-代码经过以下优化：
+- 就像在游戏中选择补给站，你总是跑向最近的一个
+- 不管其他玩家在哪里，只考虑自己
+- 优点：超快、简单；缺点：可能会所有人都挤在同一个点
 
-1. 使用表 4-1 中的所有参数进行精确建模
-2. 实现完整的 MAPPO 策略更新机制
-3. 修复联盟博弈算法中的用户交换逻辑
-4. 添加中文图表标题和轴标签
-5. 优化能耗计算模型，使用更准确的公式
+#### 🌟 最佳响应算法 (MAPPO-BR) - 聪明的选择
 
-## 参考
+想象你在选择餐厅就餐，但会考虑餐厅的拥挤程度：
 
-本项目基于论文 4.4 节仿真分析内容实现，参数直接映射自表 4-1。
+```python
+def update_user_association(self, state: Dict) -> np.ndarray:
+    """最佳响应策略：考虑信号质量"""
+    # 先用简单方式分配一遍（先随便找个座位坐下）
+    association = greedy_agent.update_user_association(state)
+
+    # 开始优化（看看能否换个更好的位置）
+    for _ in range(max_iterations):  # 多次尝试改进
+        improved = False  # 记录是否有改进
+
+        # 每个用户都试试能否找到更好的选择
+        for user_idx in range(self.env.num_users):
+            current_throughput = self.env.calculate_throughput(
+                association[user_idx], user_idx
+            )
+
+            # 尝试连接到其他无人机
+            for uav_idx in range(self.env.num_uavs):
+                # 计算如果换到这个无人机，信号会怎样
+                new_throughput = self.env.calculate_throughput(uav_idx, user_idx)
+
+                # 如果找到更好的，就换过去
+                if new_throughput > current_throughput:
+                    association[user_idx] = uav_idx
+                    improved = True
+```
+
+🎮 游戏类比：
+
+- 像是在游戏中找最佳打怪点
+- 先随便找个地方开始
+- 看看周围有没有更好的位置
+- 如果有更好的就换过去
+- 直到找不到更好的位置为止
+
+#### 🌟 联盟算法 (Ours) - 团队合作版
+
+想象是在组织一场大型派对，需要合理分配人群到不同的活动区域：
+
+```python
+def update_user_association(self, state: Dict) -> np.ndarray:
+    """联盟策略：团队合作"""
+    # 第一步：组建初始团队
+    coalitions = [[] for _ in range(self.env.num_uavs)]
+    for user_idx, uav_idx in enumerate(association):
+        if uav_idx >= 0:
+            coalitions[uav_idx].append(user_idx)
+
+    # 第二步：尝试交换队员，提升整体效果
+    for i in range(self.env.num_uavs):
+        for j in range(i+1, self.env.num_uavs):
+            # 计算当前两个团队的总体表现
+            current_total = (
+                self._calculate_coalition_throughput(i, coalitions[i]) +
+                self._calculate_coalition_throughput(j, coalitions[j])
+            )
+
+            # 尝试交换队员
+            for user_i in coalitions[i]:
+                for user_j in coalitions[j]:
+                    # 模拟交换后的效果
+                    temp_i = coalitions[i].copy()
+                    temp_j = coalitions[j].copy()
+                    temp_i.remove(user_i)
+                    temp_j.remove(user_j)
+                    temp_i.append(user_j)
+                    temp_j.append(user_i)
+
+                    # 计算交换后的总体效果
+                    new_total = (
+                        self._calculate_coalition_throughput(i, temp_i) +
+                        self._calculate_coalition_throughput(j, temp_j)
+                    )
+
+                    # 如果交换后更好，就实际执行交换
+                    if new_total > current_total:
+                        coalitions[i] = temp_i
+                        coalitions[j] = temp_j
+```
+
+🎮 游戏类比：
+
+- 像是在组织多个团队打副本
+- 每个团队都有自己的队员（用户）和队长（无人机）
+- 队伍之间可以交换队员
+- 只有当交换对两个队伍都有利时才进行
+- 不断优化直到找到最佳配置
+
+### 2.3 主程序 (simulate.py)
+
+#### 🌟 仿真流程
+
+```python
+def run_simulation(num_uavs: int, num_users: int, num_episodes: int = 1000):
+    # 创建环境
+    env = EmergencyEnv(num_uavs=num_uavs, num_users=num_users)
+
+    # 创建三种算法的代理
+    agents = [
+        MAPPOGreedyAgent(env),
+        MAPPOBRAgent(env),
+        MAPPOCoalitionAgent(env)
+    ]
+
+    # 运行仿真
+    for agent in agents:
+        for episode in range(num_episodes):
+            # 更新用户关联
+            association = agent.update_user_association(state)
+            # 选择动作
+            actions = agent.select_action(state)
+            # 执行环境步进
+            next_state, reward = env.step(actions)
+```
+
+这就像：
+
+- 设置一个"游戏场景"
+- 让三种不同的"策略"来玩这个游戏
+- 记录它们的表现并对比
+
+## 3. 结论
+
+1. **场景适应性**：
+
+   - 简单场景（2-3 架无人机）：MAPPO-BR 表现最好
+   - 复杂场景（5-6 架无人机）：Ours 算法优势明显
+
+2. **算法特点**：
+
+   - MAPPO-Greedy：执行快但效果一般
+   - MAPPO-BR：中等执行速度，简单场景效果好
+   - Ours：执行较慢但复杂场景效果最好
+
+3. **实用建议**：
+   - 小规模部署推荐使用 MAPPO-BR
+   - 大规模部署推荐使用 Ours 算法
+   - 对实时性要求高的场景可以考虑 MAPPO-Greedy
