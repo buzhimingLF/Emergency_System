@@ -454,11 +454,11 @@ class MAPPOCoalitionAgent(MultiUAVAgent):
         # 设置初始关联
         self.env.update_user_association(association)
         
-        # 初始化联盟（每个无人机及其关联的用户形成一个联盟）
-        coalitions = [[] for _ in range(self.env.num_uavs)]
-        for user_idx, uav_idx in enumerate(association):
+        # 初始化联盟（每个无人机及其关联的用户形成一个联盟）如coalitions[0] 表示第一个无人机的用户列表
+        coalitions = [[] for _ in range(self.env.num_uavs)]  # 创建空联盟列表 coalitions = [[], [], []...]
+        for user_idx, uav_idx in enumerate(association):  # association[user_idx] = uav_idx
             if uav_idx >= 0:
-                coalitions[uav_idx].append(user_idx)
+                coalitions[uav_idx].append(user_idx)  # 把用户加入对应无人机的联盟
         
         # 迭代优化
         max_iterations = 10
@@ -621,19 +621,27 @@ class MAPPOCoalitionAgent(MultiUAVAgent):
         for key in self.buffer:
             self.buffer[key] = []
 
-
+"""
+Actor 和 Critic配合是 MAPPO（多智能体PPO）的强化学习算法的一部分。
+角色       功能
+Actor   做决策（无人机往哪飞）
+Critic  评估这个决策的好坏
+总体目标  让所有无人机一起协作，最大化整体表现（比如吞吐量最大最快）
+比如游戏中：队长（Actor）要决定队伍往哪个方向进攻。
+军师（Critic）会根据地形、敌人位置等因素，告诉你“这个方向行不行”
+"""
 # 神经网络模型定义
 class ActorNetwork(nn.Module):
     """Actor网络，输出动作均值和标准差"""
     def __init__(self, input_dim, output_dim, hidden_dim):
         super(ActorNetwork, self).__init__()
-        self.fc1 = nn.Linear(input_dim, hidden_dim)
-        self.fc2 = nn.Linear(hidden_dim, hidden_dim)
-        self.mu_head = nn.Linear(hidden_dim, output_dim)
-        self.sigma_head = nn.Linear(hidden_dim, output_dim)
+        self.fc1 = nn.Linear(input_dim, hidden_dim)  # 第一层全连接层，把输入特征映射到隐藏层
+        self.fc2 = nn.Linear(hidden_dim, hidden_dim)  # 第二层全连接层，提取更高级的特征
+        self.mu_head = nn.Linear(hidden_dim, output_dim)  # 输出动作的均值（建议方向）
+        self.sigma_head = nn.Linear(hidden_dim, output_dim)  # 输出动作的标准差（不确定度 概率）
     
     def forward(self, x):
-        x = F.relu(self.fc1(x))
+        x = F.relu(self.fc1(x))  # 激活函数 max
         x = F.relu(self.fc2(x))
         mu = self.mu_head(x)
         sigma = F.softplus(self.sigma_head(x)) + 0.001  # 确保标准差为正
@@ -641,7 +649,7 @@ class ActorNetwork(nn.Module):
 
 
 class CriticNetwork(nn.Module):
-    """Critic网络，输出值函数"""
+    # Critic网络，输出值函数 评估当前状态好坏
     def __init__(self, input_dim, output_dim, hidden_dim):
         super(CriticNetwork, self).__init__()
         self.fc1 = nn.Linear(input_dim, hidden_dim)
