@@ -14,13 +14,13 @@ class EmergencyEnv:
         self.uav_max_speed = 30  # 无人机最大速度30m/s
         self.user_max_speed = 3  # 用户最大移动速度3m/s
         
-        # 表4-1通信参数
-        self.channel_power_gain = 10**(-50/10)  # 信道功率增益-50dBm
+        # 表4-1通信参数 10^(dB_value / 10)
+        self.channel_power_gain = 10**(-50/10)  # 信道功率增益-50dBm(-50dB转换为线性尺度上的功率值)
         self.noise_power = 10**(-110/10)  # 噪声功率-110dBm
-        self.sensing_requirement = 10**(-3/10)  # 感知要求-3dB
+        self.sensing_requirement = 10**(-3/10)  # 感知要求-3dB转换为-3dBm
         self.sinr_qos = 10**(0.3/10)  # 信噪比QoS要求0.3dB
         
-        # 表4-1 LOS参数
+        # LOS信道是指在发送端和接收端之间没有障碍物遮挡的情况下的信道传输模型，也称为直射(视距)信道。
         self.los_param_c = 10  # LOS参数C=10
         self.los_param_d = 0.6  # LOS参数D=0.6
         
@@ -32,29 +32,31 @@ class EmergencyEnv:
         
         # 其他环境参数
         self.collision_threshold = 50  # 无人机碰撞阈值50m
+        # 每次训练时的无人机数量、用户数量
         self.num_uavs = num_uavs
         self.num_users = num_users
+        # 设置随机种子 用于初始化生成用户、和无人机位置
         self.rng = np.random.RandomState(seed)
         
         # 状态变量
         self.uav_positions = None  # 无人机位置 [num_uavs, 3]
         self.user_positions = None  # 用户位置 [num_users, 2]
         self.user_association = None  # 用户关联 [num_users]
-        self.uav_velocities = None  # 无人机速度 [num_uavs, 3]
+        self.uav_velocities = None  # 无人机速度 [num_uavs, 3] 速度向量
         
         # 初始化环境
         self.reset()
-    
+
     def reset(self):
         """重置环境状态"""
-        # 随机初始化无人机位置
+        # 随机初始化无人机位置 使用np构建 num_uavs*3的数组 3表示x，y，z坐标
         self.uav_positions = np.zeros((self.num_uavs, 3))
         for i in range(self.num_uavs):
-            self.uav_positions[i, 0] = self.rng.uniform(0, self.map_size)  # x坐标
+            self.uav_positions[i, 0] = self.rng.uniform(0, self.map_size)  # x坐标 从0到2000生成伪随机数
             self.uav_positions[i, 1] = self.rng.uniform(0, self.map_size)  # y坐标
-            self.uav_positions[i, 2] = self.flight_height  # z坐标(高度)
+            self.uav_positions[i, 2] = self.flight_height  # z坐标(高度)固定值
         
-        # 初始化无人机速度
+        # 初始化无人机速度 开始都为0 之后x，y，z轴加速度分量改变(大小和方向) 但是不超过30m/s
         self.uav_velocities = np.zeros((self.num_uavs, 3))
         
         # 随机初始化用户位置
@@ -65,16 +67,13 @@ class EmergencyEnv:
         
         # 初始化用户关联（默认为-1，表示未关联）
         self.user_association = np.full(self.num_users, -1)
-        
         return self._get_state()
     
     def step(self, actions: np.ndarray):
         """
         执行环境步进
-        
         Args:
-            actions: 无人机动作，形状为[num_uavs, 3]，表示每个无人机的速度向量
-            
+            actions: RL框架中无人机(Agent)传入动作，形状为[num_uavs, 3]，代表当前时刻 无人机应该采取的动作
         Returns:
             state: 环境状态
             reward: 奖励值
@@ -83,32 +82,40 @@ class EmergencyEnv:
         """
         # 更新无人机位置
         for i in range(self.num_uavs):
-            # 限制无人机速度
-            speed = np.linalg.norm(actions[i])
+            # 限制无人机速度 Agent 提供的动作 actions[i] 当作无人机的速度
+            speed = np.linalg.norm(actions[i])  # 计算速度向量的模（长度）
             if speed > self.uav_max_speed:
+                # 保持方向不变的前提下，将速度向量的大小缩放为最大允许速度
+                """
+                假设：
+                actions[i] = [30, 40, 0]
+                speed = 50
+                self.uav_max_speed = 30
+                actions[i] = [30, 40, 0] * (30 / 50) = [18, 24, 0]
+                """
                 actions[i] = actions[i] * self.uav_max_speed / speed
             
-            # 保存速度向量用于能耗计算
-            if not hasattr(self, 'uav_velocities'):
-                self.uav_velocities = np.zeros_like(actions)
-            self.uav_velocities[i] = actions[i]
+            # 保存速度向量用于能耗计算 变量延迟初始化 在使用的时候分配内存空间
+            if not hasattr(self, 'uav_velocities'):  # 检查对象 self 是否具有名为 'uav_velocities' 的属性。
+                self.uav_velocities = np.zeros_like(actions)  # 创建一个全零的 [num_uavs, 3] 数组
+            self.uav_velocities[i] = actions[i]  # 保存速度向量
             
             # 更新位置
-            self.uav_positions[i, :2] += actions[i, :2]
+            self.uav_positions[i, :2] += actions[i, :2]  # 更新第 i 架无人机的二维位置（x 和 y ; z固定）
             
-            # 确保无人机在地图范围内
+            # 确保无人机在地图范围内 设定一个上下限范围 0- 2000 小于 0 → 设为 0 大于2000 → 设为2000
             self.uav_positions[i, 0] = np.clip(self.uav_positions[i, 0], 0, self.map_size)
             self.uav_positions[i, 1] = np.clip(self.uav_positions[i, 1], 0, self.map_size)
         
         # 更新用户位置（随机移动）
         for i in range(self.num_users):
             # 随机方向
-            angle = self.rng.uniform(0, 2 * np.pi)
+            angle = self.rng.uniform(0, 2 * np.pi)  # 方向角度0-2π
             # 随机速度（不超过最大速度）
             speed = self.rng.uniform(0, self.user_max_speed)
             # 更新位置
-            self.user_positions[i, 0] += speed * np.cos(angle)
-            self.user_positions[i, 1] += speed * np.sin(angle)
+            self.user_positions[i, 0] += speed * np.cos(angle)  # x轴
+            self.user_positions[i, 1] += speed * np.sin(angle)  # y轴
             
             # 确保用户在地图范围内
             self.user_positions[i, 0] = np.clip(self.user_positions[i, 0], 0, self.map_size)
@@ -129,7 +136,8 @@ class EmergencyEnv:
         }
         
         return state, reward, False, info
-    
+
+    # 返回的是环境的当前状态，用于强化学习中的观测值（observation），表示智能体在环境中可以感知到的信息。
     def _get_state(self):
         """获取环境状态"""
         return {
@@ -137,7 +145,7 @@ class EmergencyEnv:
             'user_positions': self.user_positions.copy(),
             'user_association': self.user_association.copy()
         }
-    
+
     def _calculate_reward(self):
         """计算奖励值"""
         # 计算总吞吐量
@@ -193,7 +201,7 @@ class EmergencyEnv:
             if i != uav_idx:
                 interference += self.calculate_channel_gain(i, user_idx)
         
-        # 计算SINR
+        # 计算SINR = 信号功率 / 干扰功率
         sinr = signal_power / (interference + self.noise_power)
         return sinr
     
@@ -231,7 +239,7 @@ class EmergencyEnv:
             hovering_power = self.hovering_profile_power + self.hovering_induced_power
             
             # 飞行功率 = 悬停功率 * (1 + 3*v²/U_tip²)
-            # 这是一个简化的能耗模型，基于论文中的公式
+            # 基于论文中的公式简化的能耗模型
             flight_power = hovering_power * (1 + 3 * (velocity**2) / (self.blade_tip_speed**2))
             
             total_energy += flight_power
