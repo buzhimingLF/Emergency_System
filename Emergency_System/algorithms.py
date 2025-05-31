@@ -36,19 +36,20 @@ class MAPPOGreedyAgent(MultiUAVAgent):
         self.name = "MAPPO-Greedy"
         
         # MAPPO策略网络
-        self.actor_net = ActorNetwork(input_dim=6, output_dim=3, hidden_dim=64)
-        self.critic_net = CriticNetwork(input_dim=6, output_dim=1, hidden_dim=64)
+        self.actor_net = ActorNetwork(input_dim=6, output_dim=3, hidden_dim=64)  # 动作神经网络 输入6维，输出3维
+        self.critic_net = CriticNetwork(input_dim=6, output_dim=1, hidden_dim=64)  # 评估神经网络
+        # 使用优化器对 Actor 和 Critic 网络的参数进行更新
         self.actor_optimizer = optim.Adam(self.actor_net.parameters(), lr=0.0003)
         self.critic_optimizer = optim.Adam(self.critic_net.parameters(), lr=0.0003)
         
-        # 经验缓冲区
+        # 存储智能体在与环境交互过程中产生的经验数据
         self.buffer = {
-            'states': [],
-            'actions': [],
-            'rewards': [],
-            'next_states': [],
-            'log_probs': [],
-            'values': []
+            'states': [],  # 当前状态
+            'actions': [], # 动作
+            'rewards': [], # 奖励
+            'next_states': [], # 下一状态
+            'log_probs': [], # 执行某个动作的对数概率 直接相乘多个小概率可能会导致下溢 取对数后可以转换为加法运算
+            'values': []  # Critic 网络对当前状态的值函数估计
         }
     
     def update_user_association(self, state: Dict) -> np.ndarray:
@@ -57,18 +58,19 @@ class MAPPOGreedyAgent(MultiUAVAgent):
         """
         uav_positions = state['uav_positions']
         user_positions = state['user_positions']
-        num_users = len(user_positions)
+        num_users = len(user_positions) # 用户数量
         
-        # 初始化用户关联
+        # 初始化长度为 num_users 的数组 association，初始值全为 -1，表示未关联到任何无人机
         association = np.full(num_users, -1)
         
         # 计算每个用户到每个无人机的距离
         for user_idx in range(num_users):
+            #  初始化最小距离为正无穷
             min_distance = float('inf')
             closest_uav = -1
             
             for uav_idx in range(len(uav_positions)):
-                # 计算用户到无人机的2D距离
+                # 计算用户到无人机的距离
                 user_pos = np.append(user_positions[user_idx], 0)  # 用户在地面，z=0
                 distance = np.linalg.norm(uav_positions[uav_idx] - user_pos)
                 
