@@ -6,6 +6,7 @@ from tqdm import tqdm
 from env import EmergencyEnv
 from algorithms import MAPPOGreedyAgent, MAPPOBRAgent, MAPPOCoalitionAgent
 
+
 def run_simulation(num_uavs: int, num_users: int, num_episodes: int = 1000, seed: int = 42):
     """
     运行仿真
@@ -19,21 +20,21 @@ def run_simulation(num_uavs: int, num_users: int, num_episodes: int = 1000, seed
     """
     # 创建环境
     env = EmergencyEnv(num_uavs=num_uavs, num_users=num_users, seed=seed)
-    
+
     # 创建三种算法的代理
     agents = [
         MAPPOGreedyAgent(env),
         MAPPOBRAgent(env),
         MAPPOCoalitionAgent(env)
     ]
-    
+
     # 结果记录
     results = {agent.name: {
         'throughput': [],
         'energy_consumption': [],
         'energy_efficiency': []
     } for agent in agents}
-    
+
     # 运行仿真
     for agent in agents:
         print(f"运行算法: {agent.name}")
@@ -70,6 +71,7 @@ def run_simulation(num_uavs: int, num_users: int, num_episodes: int = 1000, seed
             results[agent_name][metric] = np.mean(results[agent_name][metric])
     return results
 
+
 def plot_results(all_results):
     """
     绘制结果图表
@@ -79,57 +81,58 @@ def plot_results(all_results):
     """
     # 创建结果目录
     os.makedirs('results', exist_ok=True)
-    
+
     # 提取无人机数量和算法名称
     uav_nums = sorted(list(all_results.keys()))
     agent_names = list(all_results[uav_nums[0]].keys())
-    
+
     # 准备数据
     metrics = ['throughput', 'energy_consumption', 'energy_efficiency']
     metric_titles = ['系统吞吐量 (bps)', '能耗 (W)', '能效 (bps/W)']
     metric_filenames = ['throughput', 'energy_consumption', 'energy_efficiency']
-    
+
     plt.rcParams['font.sans-serif'] = ['SimHei']  # 用来正常显示中文标签
     plt.rcParams['axes.unicode_minus'] = False  # 用来正常显示负号
-    
+
     for metric_idx, metric in enumerate(metrics):
         plt.figure(figsize=(10, 6))
-        
+
         for agent_name in agent_names:
             values = [all_results[uav_num][agent_name][metric] for uav_num in uav_nums]
             plt.plot(uav_nums, values, marker='o', label=agent_name)
-        
+
         plt.title(f'{metric_titles[metric_idx]}与无人机数量的关系')
         plt.xlabel('无人机数量')
         plt.ylabel(metric_titles[metric_idx])
         plt.grid(True)
         plt.legend()
-        
+
         # 保存图表
         plt.savefig(f'results/{metric_filenames[metric_idx]}.png')
         plt.close()
+
 
 def main():
     """主函数"""
     # 设置随机种子
     np.random.seed(42)
-    
+
     # 用户数量
     num_users = 20
-    
+
     # 不同无人机数量
     uav_nums = [2, 3, 5, 6]
-    
+
     # 运行仿真
     all_results = {}
     for num_uavs in uav_nums:
         print(f"\n运行无人机数量: {num_uavs}")
         results = run_simulation(num_uavs=num_uavs, num_users=num_users)
         all_results[num_uavs] = results
-    
+
     # 绘制结果
     plot_results(all_results)
-    
+
     # 打印最终结果
     print("\n最终结果:")
     for num_uavs in uav_nums:
@@ -139,5 +142,6 @@ def main():
             for metric in all_results[num_uavs][agent_name]:
                 print(f"    {metric}: {all_results[num_uavs][agent_name][metric]:.2f}")
 
+
 if __name__ == "__main__":
-    main() 
+    main()
