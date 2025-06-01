@@ -55,7 +55,7 @@ class EmergencyEnv:
         for i in range(self.num_uavs):
             self.uav_positions[i, 0] = self.rng.uniform(0, self.map_size)  # x坐标 从0到2000生成伪随机数
             self.uav_positions[i, 1] = self.rng.uniform(0, self.map_size)  # y坐标
-            self.uav_positions[i, 2] = self.flight_height  # z坐标(高度)固定值
+            self.uav_positions[i, 2] = self.flight_height  # z坐标(高度)固定值 140m
 
         # 初始化无人机速度 开始都为0 之后x，y，z轴加速度分量改变(大小和方向) 但是不超过30m/s
         self.uav_velocities = np.zeros((self.num_uavs, 3))
