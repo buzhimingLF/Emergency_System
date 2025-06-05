@@ -1,7 +1,38 @@
 import numpy as np
 import matplotlib.pyplot as plt
 
+# 灾难场景移动模型
+def disaster_movement_model(self):
+    """灾难场景下的用户移动模型"""
+    # 定义安全区域和危险区域
+    safe_zones = [(500, 500), (1500, 1500)]
+    danger_zones = [(300, 1700), (1700, 300)]
 
+    for i in range(self.num_users):
+        # 计算到最近安全区的方向
+        nearest_safe = min(safe_zones,
+                          key=lambda z: np.linalg.norm(self.user_positions[i] - np.array(z)))
+        # 计算到最近危险区的方向
+        nearest_danger = min(danger_zones,
+                            key=lambda z: np.linalg.norm(self.user_positions[i] - np.array(z)))
+
+        # 综合考虑：远离危险，靠近安全区，加入随机扰动
+        direction_to_safe = np.array(nearest_safe) - self.user_positions[i]
+        direction_from_danger = self.user_positions[i] - np.array(nearest_danger)
+
+        # 合成移动向量（70%朝安全区，20%远离危险，10%随机）
+        movement_vector = 0.7 * direction_to_safe + 0.2 * direction_from_danger
+        movement_vector = movement_vector / np.linalg.norm(movement_vector)
+
+        # 添加随机扰动
+        random_angle = self.rng.uniform(-0.5, 0.5)  # ±30度随机扰动
+        movement_vector = self._rotate_vector(movement_vector, random_angle)
+
+        # 随机速度（但倾向于更快）
+        speed = self.rng.uniform(0.3 * self.user_max_speed, self.user_max_speed)
+
+        # 更新位置
+        self.user_positions[i] += speed * movement_vector
 class EmergencyEnv:
     """
     紧急通信系统环境类
@@ -172,16 +203,42 @@ class EmergencyEnv:
         user_pos = np.append(self.user_positions[user_idx], 0)  # 用户在地面，z=0
         return np.linalg.norm(uav_pos - user_pos)
 
+    # def calculate_channel_gain(self, uav_idx: int, user_idx: int) -> float:
+    #     """
+    #     计算信道增益
+    #     基于式4-6，考虑信道功率增益和噪声功率
+    #     """
+    #     distance = self.calculate_distance(uav_idx, user_idx)
+    #     # 计算路径损耗
+    #     path_loss = 20 * np.log10(distance) + 20 * np.log10(4 * np.pi / 0.125)
+    #
+    #     # 计算LOS概率
+    #     theta = np.arctan(self.flight_height / np.linalg.norm(
+    #         self.uav_positions[uav_idx, :2] - self.user_positions[user_idx]
+    #     ))
+    #     p_los = 1 / (1 + self.los_param_c * np.exp(-self.los_param_d * (theta - self.los_param_c)))
+    #
+    #     # 计算信道增益
+    #     channel_gain = p_los * self.channel_power_gain / (10 ** (path_loss / 10))
+    #     return channel_gain
     def calculate_channel_gain(self, uav_idx: int, user_idx: int) -> float:
-        """
-        计算信道增益
-        基于式4-6，考虑信道功率增益和噪声功率
-        """
+        """增强版信道增益计算，考虑障碍物和天气因素"""
         distance = self.calculate_distance(uav_idx, user_idx)
-        # 计算路径损耗
+
+        # 基础路径损耗
         path_loss = 20 * np.log10(distance) + 20 * np.log10(4 * np.pi / 0.125)
 
-        # 计算LOS概率
+        # 考虑障碍物影响
+        if self._check_obstacle_between(uav_idx, user_idx):
+            path_loss += 20  # 增加20dB损耗
+
+        # 考虑天气影响（假设有雨雾）
+        if self.weather_condition == 'rain':
+            path_loss += 5  # 雨天额外5dB损耗
+        elif self.weather_condition == 'fog':
+            path_loss += 3  # 雾天额外3dB损耗
+
+        # 计算LOS概率（与原来相同）
         theta = np.arctan(self.flight_height / np.linalg.norm(
             self.uav_positions[uav_idx, :2] - self.user_positions[user_idx]
         ))
@@ -190,7 +247,6 @@ class EmergencyEnv:
         # 计算信道增益
         channel_gain = p_los * self.channel_power_gain / (10 ** (path_loss / 10))
         return channel_gain
-
     def calculate_sinr(self, uav_idx: int, user_idx: int) -> float:
         """计算信噪比"""
         # 目标信号功率

@@ -169,6 +169,11 @@ class MAPPOGreedyAgent(MultiUAVAgent):
             self._update_policy()  # 真正的训练函数
             self._clear_buffer()
 
+    def adaptive_energy_weight(self, remaining_energy_ratio):
+        """根据剩余电量比例动态调整能耗权重"""
+        base_weight = 0.01
+        # 电量低时提高权重，电量高时降低权重
+        return base_weight * (1 + 0.5 * (1 - remaining_energy_ratio))
     def _update_policy(self):
         """更新MAPPO策略"""
         # 如果缓冲区为空，不进行更新
