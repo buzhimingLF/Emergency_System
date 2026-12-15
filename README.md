@@ -1,6 +1,4 @@
-该项目目前没有现成的 README.md 文件。根据项目结构和代码内容，我可以为您创建一个 README.md 文件。以下是建议的 README.md 内容：
 
----
 
 # Emergency System
 
